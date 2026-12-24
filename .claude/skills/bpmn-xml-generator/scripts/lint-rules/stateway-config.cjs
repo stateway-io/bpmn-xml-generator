@@ -27,12 +27,13 @@ const LEGACY_TYPES = [ 'InputOutput', 'InputParameter', 'OutputParameter' ];
 
 // Supported task headers per element type (the engine rejects any other key).
 const HEADERS = {
-  'bpmn:ServiceTask': [ 'url', 'headers', 'authorization', 'method', 'timeout', 'executionMode', 'callbackEvent', 'callbackTimeout', 'callbackCorrelation' ],
-  'bpmn:SendTask': [ 'url', 'headers', 'authorization', 'method', 'timeout', 'callbackEvent' ],
+  'bpmn:ServiceTask': [ 'url', 'headers', 'authorization', 'method', 'timeout', 'executionMode', 'callbackEvent', 'callbackTimeout', 'callbackCorrelation', 'retryCount', 'retryBackoff' ],
+  'bpmn:SendTask': [ 'url', 'headers', 'authorization', 'method', 'timeout', 'callbackEvent', 'retryCount', 'retryBackoff', 'responseEvent' ],
   'bpmn:BusinessRuleTask': [ 'decisionKey', 'decisionVersion', 'executionMode', 'timeout' ]
 };
 const METHODS = [ 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS' ];
-const DURATION_HEADERS = [ 'timeout', 'callbackTimeout' ];
+const DURATION_HEADERS = [ 'timeout', 'callbackTimeout', 'retryBackoff' ];
+const RETRY_COUNT = /^([1-9]|10)$/;
 const DECISION_VERSION = /^[1-9][0-9]*$/;
 
 // Elements whose ioMapping may only declare outputs.
@@ -208,7 +209,7 @@ function checkTaskHeaders(node, reporter) {
 
   for (const key of Object.keys(taskHeaders)) {
     if (key === 'retries') {
-      reporter.report(node.id, 'Stateway has no automatic retry; remove the "retries" header (catch failures with an error boundary)');
+      reporter.report(node.id, 'the "retries" header is rejected: declare the "retryCount" task header, which counts the calls after the first one');
     } else if (!supported.includes(key)) {
       reporter.report(node.id, `task header "${key}" is not supported on a ${shortType(node)}; supported: ${supported.join(', ')}`);
     }
@@ -238,6 +239,20 @@ function checkTaskHeaders(node, reporter) {
       reporter.report(node.id, 'businessRuleTask evaluation is always synchronous; executionMode may only be "sync"');
     }
 
+    for (const key of [ 'timeout', 'executionMode' ]) {
+      if (taskHeaders[key] !== undefined) {
+        reporter.report(node.id, `task header "${key}" has no effect on a businessRuleTask; remove it`);
+      }
+    }
+
+    for (const [ attribute, header ] of [ [ 'decisionRef', 'decisionKey' ], [ 'decisionVersion', 'decisionVersion' ] ]) {
+      const declared = node.get(`stateway:${attribute}`);
+
+      if (declared && taskHeaders[header] !== undefined && taskHeaders[header] !== declared) {
+        reporter.report(node.id, `stateway:${attribute} "${declared}" and task header "${header}" "${taskHeaders[header]}" differ (rejected at publish); keep only the attribute`);
+      }
+    }
+
     return;
   }
 
@@ -247,6 +262,18 @@ function checkTaskHeaders(node, reporter) {
 
   if (taskHeaders.method !== undefined && !METHODS.includes(taskHeaders.method)) {
     reporter.report(node.id, `task header "method" must be one of ${METHODS.join(', ')}`);
+  }
+
+  if (taskHeaders.retryCount !== undefined && !RETRY_COUNT.test(taskHeaders.retryCount)) {
+    reporter.report(node.id, `task header "retryCount" must be an integer from 1 to 10, got "${taskHeaders.retryCount}"`);
+  }
+
+  if (taskHeaders.retryBackoff !== undefined && taskHeaders.retryCount === undefined) {
+    reporter.report(node.id, 'task header "retryBackoff" requires "retryCount"');
+  }
+
+  if (node.$type === 'bpmn:SendTask' && taskHeaders.callbackEvent !== undefined) {
+    reporter.report(node.id, 'on a sendTask, task header "callbackEvent" is the former name of "responseEvent"; rename it');
   }
 
   if (node.$type !== 'bpmn:ServiceTask') {
@@ -275,7 +302,7 @@ function checkTaskHeaders(node, reporter) {
 function checkTaskDefinition(node, reporter) {
   for (const definition of extensions(node, 'stateway:TaskDefinition')) {
     if ('retries' in (definition.$attrs || {})) {
-      reporter.report(node.id, 'retries on <stateway:taskDefinition> is rejected: Stateway has no automatic retry');
+      reporter.report(node.id, 'retries on <stateway:taskDefinition> is rejected: declare the "retryCount" task header, which counts the calls after the first one');
     }
 
     if (definition.type !== 'http') {

@@ -171,10 +171,13 @@ or businessRuleTask with it is rejected). `http` is its only type; it takes no o
 | `headers` | — | JSON string of extra headers; may use `{{credentials.x}}` |
 | `authorization` | — | Shorthand for the Authorization header; may use `{{credentials.x}}` |
 | `timeout` | — | Request timeout, ms or ISO 8601 duration (positive) |
+| `retryCount` | — | Automatic retry: how many times a call that fails with a transient error (timeout, network, 408/425/429/5xx) is repeated **after the first one**, `1`–`10`. Default: no retry |
+| `retryBackoff` | — | Wait before the first repeat (ms or ISO 8601, default `PT5S`, max `PT1H`), doubled on each one. Requires `retryCount` |
 | `executionMode` | — | serviceTask only: `sync` (default) completes with the response; `async` parks the token until the callback event |
-| `callbackEvent` | async only | Event type that resumes the token. Rejected on a sync serviceTask |
+| `callbackEvent` | async only | serviceTask only: event type that resumes the token. Rejected on a sync serviceTask |
 | `callbackTimeout` | — | serviceTask, async only: how long to wait for the callback (ms or ISO 8601); expiry fails the task with `TimeoutError` |
 | `callbackCorrelation` | — | serviceTask, async only: condition picking which waiting task receives a callback (`{{event.orderId == orderId}}`); declare it on a multi-instance async task |
+| `responseEvent` | — | sendTask only: event fired in the same instance with the 2xx response as payload, for a catch event elsewhere in the flow. `callbackEvent` is its former name: do not use it on a sendTask |
 
 Any other header key is rejected at publish. A `sendTask` is fire-and-forget: it completes on dispatch,
 accepts no `executionMode`, `callbackTimeout` or `callbackCorrelation`, and cannot carry an error
@@ -184,10 +187,17 @@ In async mode, `<stateway:accepted source="{{jobId}}" target="jobId"/>` inside `
 maps the 2xx answer of the dispatch while the task waits; it is rejected on a sync serviceTask and on
 a sendTask.
 
-There is **no automatic retry**: a failed or timed-out call fails the activity. An error boundary on
-the serviceTask catches it (its outputs can read `{{errorCode}}`, `{{errorMessage}}`); otherwise the
+Without `retryCount`, a failed or timed-out call fails the activity at once; with it, the failure comes
+after the last attempt. Declare it only when the endpoint is idempotent or honors `Idempotency-Key`
+(the same in every attempt). An error boundary on the serviceTask catches the failure (its outputs can
+read `{{errorCode}}`, `{{errorMessage}}`, `{{attempts}}`); otherwise the
 instance stops in error and the token can be run again with
 `POST /v1/instances/{id}/tokens/{tokenId}/retry`. Do not add a `retries` header or attribute.
+
+**Migrating from Zeebe:** `retries` usually works as attempts in total (each worker
+failure uses one), `retryCount` counts repeats: `retries="3"`
+(also the Zeebe default when omitted) becomes `retryCount="2"`, and `retries="1"` becomes no header.
+The Zeebe backoff lives in the worker, not in the model: ask for it, or leave the default.
 
 ### 5.3 businessRuleTask — DMN decision
 ```xml
@@ -204,11 +214,11 @@ instance stops in error and the token can be run again with
   <outgoing>flow_classify_expense_to_gw_level</outgoing>
 </businessRuleTask>
 ```
-- `stateway:decisionRef` = key of a decision already published in the tenant (alternative: a
-  `decisionKey` task header; `decisionRef` wins). Omit `decisionVersion` to use the active version.
+- `stateway:decisionRef` = key of a decision already published in the tenant (a
+  `decisionKey` task header also works, but a different value in both is rejected). Omit `decisionVersion` to use the active version.
 - `decisionVersion` is a positive integer. `decisionRef`/`decisionVersion` are rejected on any element
   other than a businessRuleTask.
-- Allowed task headers: `decisionKey`, `decisionVersion`, `executionMode` (only `sync`), `timeout`.
+- Declare no other task header: `executionMode` and `timeout` are still accepted but have no effect.
 
 ### 5.4 callActivity
 `<callActivity calledElement="kyc-check">` — the called definition must already be published for the
@@ -332,10 +342,13 @@ Stateway runs files without a diagram, but modelers need one — run `scripts/la
 | `executionMode="async" requires a "callbackEvent" task header` | Add the callback event name |
 | `task header "callbackEvent" applies only with executionMode="async"` | Remove it or make the task async |
 | `businessRuleTask needs stateway:decisionRef` | Add the decision key |
+| `stateway:decisionRef "x" and task header "decisionKey" "y" differ` | Keep only the attribute |
+| `task header "x" has no effect on a businessRuleTask` | Remove it |
+| `on a sendTask, task header "callbackEvent" is the former name of "responseEvent"` | Rename the header |
 | `ioMapping target "x.y" must be a bare variable name` | Write `target="y"` |
 | `a startEvent ioMapping may only declare outputs` | Remove `stateway:input` (also on task, boundary and catch events) |
 | `<timeDuration> … is not a valid Stateway timer` | Use the grammar of §5.6 |
-| `Stateway has no automatic retry` | Remove `retries`; catch failures with an error boundary |
+| `retries … is rejected: declare the "retryCount" task header` | Replace `retries="N"` with `retryCount="N-1"` (no header when N is 1) |
 | `an error boundary on a sendTask is rejected` | Use a serviceTask to catch failures |
 | `multi-instance …` | See §5.8 |
 | `<X> is not supported by the Stateway engine` | Use the alternative from §4 |
