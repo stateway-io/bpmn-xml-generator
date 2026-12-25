@@ -40,6 +40,7 @@ const STATEWAY_MATRIX = {
   'StartEvent.Signal': 'unsupported',
   'EndEvent.None': 'supported',
   'EndEvent.Terminate': 'supported',
+  'EndEvent.Error': 'supported',
   'EndEvent.Signal': 'supported',
   'EndEvent.Message': 'supported',
   'IntermediateCatchEvent.Timer': 'supported',
