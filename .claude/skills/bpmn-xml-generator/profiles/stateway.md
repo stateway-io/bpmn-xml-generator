@@ -237,14 +237,20 @@ the default) decides what a child failure does to the parent.
 - Throw/end events choose the payload with `<stateway:variableFilter variables="a,b"/>`.
 
 ### 5.6 Timers
-Native `timerEventDefinition` with `timeDate`, `timeDuration` or `timeCycle`, literal ISO 8601 only
-(no cron, no expressions):
-- durations use days, hours, minutes and whole seconds only (`PT30M`, `P1DT2H`) — no years, months,
-  weeks or fractional seconds;
+Native `timerEventDefinition` with `timeDate`, `timeDuration` or `timeCycle`, literal values only (no
+variable expressions):
+- durations: whole numbers of years, months, weeks, days, hours, minutes and seconds (`PT30M`,
+  `P1DT2H`, `P2W`, `P1M`). Task header timeouts still accept only days, hours, minutes and seconds;
 - dates: `2026-12-31`, `2026-12-31T09:00` or with seconds and a zone (`2026-12-31T09:00:00Z`);
-- cycles: `R<n>/<duration>` or `R<n>/<start date>/<duration>`, `n` ≥ 1 or omitted (`R/PT10M`), with a
-  non-zero interval. Boundary cycles: non-interrupting `R<n>/…` re-arms until the count runs out;
-`R/…` repeats forever; interrupting boundaries never re-arm.
+- cycles, `n` ≥ 1 or omitted: `R<n>/<duration>`, `R<n>/<start>/<duration>`, `R<n>/<duration>/<end>`
+  (repeats until the end) and `R<n>/<start>/<end>` (the interval is end − start, **not** a limit);
+- cron in `timeCycle`: exactly 5 fields, in UTC (`0 9 * * 1-5`) or in a time zone
+  (`CRON_TZ=America/Sao_Paulo 0 9 * * 1-5`). No seconds field: drop the first field of a 6-field
+  Camunda 8 or Flowable cron. No `@daily` aliases and no `H`.
+
+A non-interrupting boundary cycle re-arms until its repetitions or its end run out; cron and `R/…`
+repeat forever; interrupting boundaries never re-arm. For a fixed day of the month use a start date or
+cron (`R/P1M` drifts from the 31st to the 28th after February).
 
 ### 5.7 Gateways and conditions
 A sequence flow leaving a `parallelGateway` cannot have a condition.
