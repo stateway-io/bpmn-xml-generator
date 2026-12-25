@@ -85,13 +85,15 @@ execute, it rejects at publish (`POST /v1/definitions` answers 400).
 | startEvent message, signal, conditional | unsupported | Start instances with `POST /v1/instances`; wait for the message/signal with a catch event after the start |
 | endEvent none, terminate, message, signal | supported | `stateway:variableFilter` limits the payload |
 | endEvent error | supported | `errorRef` must point to an `<error>` with an `errorCode` (rejected at publish otherwise). Cancels the rest of its scope; caught by an error boundary on an enclosing `subProcess` or on the parent's `callActivity`; uncaught, the instance ends in `error`. The payload (`variableFilter`) reaches the boundary outputs |
-| endEvent escalation, compensation, cancel | unsupported | Use a message/signal end event, or an error end event |
+| endEvent escalation, intermediateThrowEvent escalation | supported | `escalationRef` must point to an `<escalation>` with an `escalationCode` (rejected at publish otherwise). Not a failure: caught by an escalation boundary on an enclosing `subProcess` or on the parent's `callActivity`; uncaught, the flow just continues. The payload (`variableFilter`) reaches the boundary outputs |
+| endEvent compensation, cancel | unsupported | Use a message/signal end event, or an error end event |
 | intermediateCatchEvent timer, message, signal | supported | Message name = event name; `ioMapping` outputs read the payload |
 | intermediateCatchEvent conditional, link | unsupported | |
 | intermediateThrowEvent none, message, signal | supported | |
-| intermediateThrowEvent escalation, compensation, link | unsupported | |
+| intermediateThrowEvent compensation, link | unsupported | |
 | boundaryEvent timer, error, message, signal | supported | Non-interrupting `R<n>/…` timer cycles re-arm. An error boundary on a `subProcess` also catches failures of the activities inside it. No error boundary on a `sendTask` |
-| boundaryEvent escalation, conditional, compensation, cancel | unsupported | |
+| boundaryEvent escalation | supported | Only on a `subProcess` or `callActivity`: on any other activity it publishes with a warning and never fires. `cancelActivity="false"` keeps the activity running and fires for every escalation; no `escalationRef` catches any |
+| boundaryEvent conditional, compensation, cancel | unsupported | |
 | task, userTask, serviceTask, sendTask, businessRuleTask | supported | See §5 |
 | scriptTask | unsupported | Call the logic as an HTTP service from a `serviceTask`, or evaluate it with a `businessRuleTask` (decision table) |
 | receiveTask | unsupported | Wait for the message with an `intermediateCatchEvent` correlated by name (`stateway:eventCorrelation` or a `messageRef`) |
