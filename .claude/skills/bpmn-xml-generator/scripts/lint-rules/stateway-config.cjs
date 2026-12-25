@@ -15,10 +15,13 @@
 
 const descriptor = require('../moddle/stateway.json');
 
-// Same grammar as the engine's timer parser: days/hours/minutes/whole seconds only.
-const DURATION = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/;
+// Same grammar as the engine's timer parser (cron: shape only — the engine also checks each field).
+const DURATION = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/;
+// Header timeouts have a fixed length: no years, months or weeks.
+const TIMEOUT = /^P(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?$/;
 const DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?$/;
-const CYCLE = /^R(\d*)\/(?:([^/]+)\/)?([^/]+)$/;
+const CYCLE = /^R(\d*)\/([^/]+)(?:\/([^/]+))?$/;
+const CRON = /^(?:CRON_TZ=(\S+)\s+)?((?:[\dA-Za-z*?,\-/#]+\s+){4}[\dA-Za-z*?,\-/#]+)$/;
 
 const VARIABLE_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const RESERVED_LOOP_NAMES = [ 'loopCounter', 'nrOfInstances', 'nrOfActiveInstances', 'nrOfCompletedInstances', 'countOf' ];
@@ -83,10 +86,8 @@ function isBadDuration(body) {
   return !DURATION.test(body) || body === 'P' || body.endsWith('T');
 }
 
-function durationMs(body) {
-  const [ , d = '0', h = '0', m = '0', s = '0' ] = DURATION.exec(body);
-
-  return Number(d) * 86400000 + Number(h) * 3600000 + Number(m) * 60000 + Number(s) * 1000;
+function isZeroDuration(body) {
+  return DURATION.exec(body).slice(1).every(n => Number(n || 0) === 0);
 }
 
 function isBadDate(body) {
@@ -95,34 +96,71 @@ function isBadDate(body) {
 
 function timerError(name, body) {
   if (name === 'timeDuration') {
-    return isBadDuration(body) && 'use days, hours, minutes and whole seconds (e.g. PT30M, P1DT2H); years, months, weeks and fractions are not supported';
+    return isBadDuration(body) && 'use an ISO 8601 duration with whole numbers (e.g. PT30M, P1DT2H, P2W, P1M)';
   }
 
   if (name === 'timeDate') {
     return isBadDate(body) && 'use an ISO 8601 date-time such as 2026-12-31T09:00:00Z';
   }
 
+  if (!body.startsWith('R')) {
+    return cronError(body);
+  }
+
   const match = CYCLE.exec(body);
 
   if (!match) {
-    return 'use an ISO 8601 repeating interval such as R3/PT1H, R/PT10M or R/2026-12-31T09:00:00Z/P1D';
+    return 'use an ISO 8601 repeating interval such as R3/PT1H, R/2026-12-31T09:00:00Z/P1D or R/PT1H/2026-12-31T18:00:00Z';
   }
 
-  const [ , count, start, interval ] = match;
+  const [ , count, first, second ] = match;
 
   if (count !== '' && Number(count) < 1) {
     return 'the number of repetitions must be at least 1';
   }
 
-  if (start !== undefined && isBadDate(start)) {
-    return `the start "${start}" must be an ISO 8601 date-time`;
+  const parts = second === undefined ? [ first ] : [ first, second ];
+  const durations = parts.filter(part => part.startsWith('P'));
+  const dates = parts.filter(part => !part.startsWith('P'));
+  const badDate = dates.find(isBadDate);
+
+  if (badDate !== undefined) {
+    return `"${badDate}" must be an ISO 8601 date-time`;
   }
 
-  if (isBadDuration(interval)) {
-    return `the interval "${interval}" must be a duration with days, hours, minutes and seconds`;
+  if (durations.length === 0) {
+    return dates.length === 1
+      ? 'the cycle needs an interval'
+      : new Date(second) <= new Date(first) && 'the end must be after the start';
   }
 
-  return durationMs(interval) === 0 && 'the interval must be longer than zero';
+  const badDuration = durations.find(isBadDuration);
+
+  if (durations.length > 1 || badDuration !== undefined) {
+    return `"${badDuration || second}" must be ${durations.length > 1 ? 'a date-time' : 'an ISO 8601 duration'}`;
+  }
+
+  return isZeroDuration(durations[0]) && 'the interval must be longer than zero';
+}
+
+function cronError(body) {
+  const match = CRON.exec(body);
+
+  if (!match) {
+    return 'use an ISO 8601 repeating interval such as R3/PT1H, or a cron expression with exactly 5 fields (minute, hour, day of month, month, day of week; no seconds field)';
+  }
+
+  if (/(?<![A-Z])H(?![A-Z])/i.test(match[2])) {
+    return 'the H (random value) cron token is not supported';
+  }
+
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: match[1] || 'UTC' });
+  } catch {
+    return `"${match[1]}" is not a known time zone; use an IANA name such as America/Sao_Paulo`;
+  }
+
+  return false;
 }
 
 function checkTimer(node, reporter) {
@@ -139,7 +177,7 @@ function checkTimer(node, reporter) {
     const error = timerError(name, body);
 
     if (error) {
-      reporter.report(owner, `<${name}> "${body}" is not a valid Stateway timer: ${error} (no expressions or cron)`);
+      reporter.report(owner, `<${name}> "${body}" is not a valid Stateway timer: ${error} (variable expressions are not supported)`);
     }
   }
 }
@@ -219,7 +257,7 @@ function checkTaskHeaders(node, reporter) {
     const value = taskHeaders[key];
     const positiveMs = /^\d+$/.test(value || '') && Number(value) > 0;
 
-    if (value !== undefined && !positiveMs && (isBadDuration(value) || durationMs(value) === 0)) {
+    if (value !== undefined && !positiveMs && (!TIMEOUT.test(value) || isBadDuration(value) || isZeroDuration(value))) {
       reporter.report(node.id, `task header "${key}" "${value}" must be a positive number of milliseconds or an ISO 8601 duration (e.g. PT30S)`);
     }
   }
