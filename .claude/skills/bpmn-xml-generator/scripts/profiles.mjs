@@ -61,7 +61,7 @@ const STATEWAY_MATRIX = {
   'ServiceTask': 'supported',
   'SendTask': 'supported',
   'BusinessRuleTask': 'supported',
-  'ScriptTask': 'unsupported',
+  'ScriptTask': 'supported',
   'ReceiveTask': 'unsupported',
   'ManualTask': 'unsupported',
   'CallActivity': 'supported',
