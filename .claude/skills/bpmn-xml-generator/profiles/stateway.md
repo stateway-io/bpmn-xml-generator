@@ -96,7 +96,7 @@ execute, it rejects at publish (`POST /v1/definitions` answers 400).
 | boundaryEvent escalation | supported | Only on a `subProcess` or `callActivity`: on any other activity it publishes with a warning and never fires. `cancelActivity="false"` keeps the activity running and fires for every escalation; no `escalationRef` catches any |
 | boundaryEvent conditional, compensation, cancel | unsupported | |
 | task, userTask, serviceTask, sendTask, businessRuleTask | supported | See §5 |
-| scriptTask | supported | Expressions only, one per `ioMapping` output (§5.11). `<script>` and `scriptFormat` are rejected at publish |
+| scriptTask | supported | One expression per `ioMapping` output, with an optional JavaScript `<script>` whose result they read (§5.11) |
 | receiveTask | unsupported | Wait for the message with an `intermediateCatchEvent` correlated by name (`stateway:eventCorrelation` or a `messageRef`) |
 | manualTask | unsupported | Use `task` or `userTask` |
 | subProcess (embedded), callActivity | supported | `calledElement` must be published in the tenant |
@@ -331,8 +331,32 @@ See Example 3.
 - Every output reads the values from before the task: chain two tasks for a calculation in steps.
 - A missing variable or a division by zero fails the task (`ValidationError`, caught by an error
   boundary). Give a default with `??`: `{{(variables.discount ?? 0) * 2}}`.
-- For loops, dates or calls, use a `serviceTask`; for a rules table, a `businessRuleTask`.
+- For a rules table, use a `businessRuleTask`; for a call to another system, a `serviceTask`.
 - Do not declare data outputs (rejected): the type of a result goes on its `dataObject`.
+
+When expressions are not enough (a loop, a list built item by item, text handling), add a `<script>`:
+```xml
+<scriptTask id="split_order" name="Split Order" scriptFormat="javascript">
+  <extensionElements>
+    <stateway:ioMapping>
+      <stateway:output source="{{result.lots}}" target="lots"/>
+    </stateway:ioMapping>
+  </extensionElements>
+  <incoming>flow_start_to_split_order</incoming>
+  <outgoing>flow_split_order_to_review_order</outgoing>
+  <script><![CDATA[
+const lots = [];
+for (let left = variables.orderValue; left > 0; left -= 20) lots.push(Math.min(left, 20));
+return { lots };
+  ]]></script>
+</scriptTask>
+```
+- Prefer expressions: each script execution is billed (1 SOp), an expression is not.
+- The script is a function body. It reads `variables`, `instance.id` and `session` (read-only) and must
+  `return` an object, which the outputs read as `result`.
+- `scriptFormat="javascript"` is required. Put the code in `CDATA`.
+- No network, files, `import`, `async`/`await`, timers or `Intl`. Limits: 1 second, 32 MB, 32 KB of code.
+- Failures (`ScriptError`, `ScriptTimeoutError`, `QuotaExceededError`) are caught by an error boundary.
 
 ## 6. Additional questions
 
@@ -377,7 +401,8 @@ Stateway runs files without a diagram, but modelers need one — run `scripts/la
 | `on a sendTask, task header "callbackEvent" is the former name of "responseEvent"` | Rename the header |
 | `ioMapping target "x.y" must be a bare variable name` | Write `target="y"` |
 | `a startEvent ioMapping may only declare outputs` | Remove `stateway:input` (also on task, scriptTask, boundary and catch events) |
-| `<script> and scriptFormat are rejected at publish` | Rewrite the script as expressions (§5.11), or call a serviceTask |
+| `<script> requires scriptFormat="javascript"` | Add the attribute; rewrite a script in another language in JavaScript (§5.11) |
+| `scriptFormat without a <script> body` | Write the script, or remove the attribute |
 | `scriptTask needs <stateway:ioMapping>` | Add one `<stateway:output>` per result (§5.11) |
 | `<timeDuration> … is not a valid Stateway timer` | Use the grammar of §5.6 |
 | `retries … is rejected: declare the "retryCount" task header` | Replace `retries="N"` with `retryCount="N-1"` (no header when N is 1) |

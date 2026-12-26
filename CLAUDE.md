@@ -54,8 +54,8 @@ install.sh                        # curl | sh installer (file manifest + optiona
 - **Stateway** uses its own namespace `https://stateway.io/schema/bpmn/1.0` (`stateway:taskDefinition`,
   `taskHeaders`, `ioMapping`, `assignmentDefinition`, `decisionRef`, `eventCorrelation`,
   `variableFilter`) — not `camunda:`. Expressions `{{…}}`; ioMapping targets are bare names; timers
-  literal ISO 8601; retry is the `retryCount` task header (no `retries`); `scriptTask` runs expressions
-  only, in `ioMapping` outputs (no `<script>`); `receiveTask`, `eventBasedGateway` are rejected at
+  literal ISO 8601; retry is the `retryCount` task header (no `retries`); `scriptTask` computes with
+  `ioMapping` outputs, plus an optional JavaScript `<script>`; `receiveTask`, `eventBasedGateway` are rejected at
   publish (Stateway has no parse-only constructs); multi-instance is supported (not on an embedded
   subProcess). `scripts/moddle/stateway.json` is a copy of the engine's descriptor
   (`src/engine/parser/stateway-moddle.json` in the Stateway repo) plus the `DecisionAttributes` type;

@@ -350,8 +350,14 @@ function checkTaskDefinition(node, reporter) {
 }
 
 function checkScriptTask(node, reporter) {
-  if (node.script !== undefined || node.scriptFormat !== undefined) {
-    reporter.report(node.id, '<script> and scriptFormat are rejected at publish: write each result as a <stateway:output> expression');
+  const hasScript = Boolean(node.script && node.script.trim());
+
+  if (hasScript && ![ 'javascript', 'text/javascript', 'application/javascript' ].includes((node.scriptFormat || '').trim().toLowerCase())) {
+    reporter.report(node.id, '<script> requires scriptFormat="javascript", the only language Stateway runs');
+  }
+
+  if (!hasScript && (node.script !== undefined || node.scriptFormat !== undefined)) {
+    reporter.report(node.id, 'scriptFormat without a <script> body is rejected at publish: write the code, or remove it');
   }
 
   if (!extensions(node, 'stateway:IoMapping').some(ioMapping => (ioMapping.outputs || []).length)) {
