@@ -328,6 +328,13 @@
       ]
     },
     {
+      "type": "bpmn:ScriptTask",
+      "properties": [
+        { "name": "ioMapping", "type": "IoMapping", "isAttr": false },
+        { "name": "inputOutput", "type": "InputOutput", "isAttr": false }
+      ]
+    },
+    {
       "type": "bpmn:CallActivity",
       "properties": [
         { "name": "callConfig", "type": "CallConfig", "isAttr": false }

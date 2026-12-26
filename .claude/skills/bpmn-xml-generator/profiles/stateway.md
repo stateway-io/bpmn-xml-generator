@@ -65,8 +65,9 @@ this skill with `camunda:assignee`, `camunda:decisionRef`, `camunda:formData` �
   REST calls, timers, signals, messages and service-task responses), plus field-specific roots
   (`result` on user-task outputs, the response/payload fields on service-task and catch-event outputs).
 - `{{x}}` is shorthand for `{{variables.x}}`, except when `x` is a root name (`{{variables.session}}`).
-- Fallback operator: `||` (`{{session.userId || variables.requesterId}}`). The full operator set is not
-  documented: keep conditions to comparisons and `||`; avoid functions.
+- Fallback operator: `||` (`{{session.userId || variables.requesterId}}`). Operators:
+  arithmetic, comparison, `&&`, `||`, `!`, `??` and `? :`. Functions: `round(x, places)`, `floor`, `ceil`,
+  `abs`, `min`, `max`, `pow` and `now()`; any other function is rejected at publish.
 - Credentials: `{{credentials.name}}` with `name` matching `^[a-z][a-z0-9_]*$`, only in the `headers`
   and `authorization` headers — **never in `url`**.
 - `ioMapping` targets are bare variable names matching `^[A-Za-z_$][A-Za-z0-9_$]*$` (no dots).
@@ -95,7 +96,7 @@ execute, it rejects at publish (`POST /v1/definitions` answers 400).
 | boundaryEvent escalation | supported | Only on a `subProcess` or `callActivity`: on any other activity it publishes with a warning and never fires. `cancelActivity="false"` keeps the activity running and fires for every escalation; no `escalationRef` catches any |
 | boundaryEvent conditional, compensation, cancel | unsupported | |
 | task, userTask, serviceTask, sendTask, businessRuleTask | supported | See §5 |
-| scriptTask | unsupported | Call the logic as an HTTP service from a `serviceTask`, or evaluate it with a `businessRuleTask` (decision table) |
+| scriptTask | supported | Expressions only, one per `ioMapping` output (§5.11). `<script>` and `scriptFormat` are rejected at publish |
 | receiveTask | unsupported | Wait for the message with an `intermediateCatchEvent` correlated by name (`stateway:eventCorrelation` or a `messageRef`) |
 | manualTask | unsupported | Use `task` or `userTask` |
 | subProcess (embedded), callActivity | supported | `calledElement` must be published in the tenant |
@@ -314,6 +315,25 @@ See Example 3.
 | `camunda:connector` / `implementation="webService"` | `<stateway:taskDefinition type="http"/>` + `taskHeaders` |
 | `camunda:dueDate` | not documented for XML — ask the user |
 
+### 5.11 scriptTask — calculations
+```xml
+<scriptTask id="compute_share" name="Compute Order Share">
+  <extensionElements>
+    <stateway:ioMapping>
+      <stateway:output source="{{round(variables.orderValue / variables.netWorth * 100, 2)}}" target="orderShare"/>
+    </stateway:ioMapping>
+  </extensionElements>
+  <incoming>flow_start_to_compute_share</incoming>
+  <outgoing>flow_compute_share_to_review_order</outgoing>
+</scriptTask>
+```
+- One `stateway:output` per variable; at least one is required, and `stateway:input` is rejected.
+- Every output reads the values from before the task: chain two tasks for a calculation in steps.
+- A missing variable or a division by zero fails the task (`ValidationError`, caught by an error
+  boundary). Give a default with `??`: `{{(variables.discount ?? 0) * 2}}`.
+- For loops, dates or calls, use a `serviceTask`; for a rules table, a `businessRuleTask`.
+- Do not declare data outputs (rejected): the type of a result goes on its `dataObject`.
+
 ## 6. Additional questions
 
 Ask together with the core checklist:
@@ -322,6 +342,7 @@ Ask together with the core checklist:
 - For each **user task**: assignee expression and/or candidate users/groups; which variables the
   task UI may see (inputs); which fields it writes back (outputs).
 - For each **business rule task**: published decision key (and version, if pinned); input/output fields.
+- For each **script task**: each result variable and its formula; what to use when an input is missing.
 - For each **message wait**: event name the client will post, and payload fields to keep.
 - For each **repeated activity**: the list to iterate (or the count), parallel or sequential, what each
   instance contributes, and whether it may finish early (completion condition).
@@ -355,7 +376,9 @@ Stateway runs files without a diagram, but modelers need one — run `scripts/la
 | `task header "x" has no effect on a businessRuleTask` | Remove it |
 | `on a sendTask, task header "callbackEvent" is the former name of "responseEvent"` | Rename the header |
 | `ioMapping target "x.y" must be a bare variable name` | Write `target="y"` |
-| `a startEvent ioMapping may only declare outputs` | Remove `stateway:input` (also on task, boundary and catch events) |
+| `a startEvent ioMapping may only declare outputs` | Remove `stateway:input` (also on task, scriptTask, boundary and catch events) |
+| `<script> and scriptFormat are rejected at publish` | Rewrite the script as expressions (§5.11), or call a serviceTask |
+| `scriptTask needs <stateway:ioMapping>` | Add one `<stateway:output>` per result (§5.11) |
 | `<timeDuration> … is not a valid Stateway timer` | Use the grammar of §5.6 |
 | `retries … is rejected: declare the "retryCount" task header` | Replace `retries="N"` with `retryCount="N-1"` (no header when N is 1) |
 | `an error boundary on a sendTask is rejected` | Use a serviceTask to catch failures |

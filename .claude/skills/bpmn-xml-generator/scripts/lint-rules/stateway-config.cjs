@@ -40,7 +40,7 @@ const RETRY_COUNT = /^([1-9]|10)$/;
 const DECISION_VERSION = /^[1-9][0-9]*$/;
 
 // Elements whose ioMapping may only declare outputs.
-const OUTPUTS_ONLY = [ 'bpmn:StartEvent', 'bpmn:Task', 'bpmn:BoundaryEvent', 'bpmn:IntermediateCatchEvent' ];
+const OUTPUTS_ONLY = [ 'bpmn:StartEvent', 'bpmn:Task', 'bpmn:ScriptTask', 'bpmn:BoundaryEvent', 'bpmn:IntermediateCatchEvent' ];
 
 /** `{ 'bpmn:ServiceTask': { elements: Set<'TaskDefinition'…>, attrs: Set<'decisionRef'…> } }` */
 const PLACEMENT = {};
@@ -349,6 +349,16 @@ function checkTaskDefinition(node, reporter) {
   }
 }
 
+function checkScriptTask(node, reporter) {
+  if (node.script !== undefined || node.scriptFormat !== undefined) {
+    reporter.report(node.id, '<script> and scriptFormat are rejected at publish: write each result as a <stateway:output> expression');
+  }
+
+  if (!extensions(node, 'stateway:IoMapping').some(ioMapping => (ioMapping.outputs || []).length)) {
+    reporter.report(node.id, 'scriptTask needs <stateway:ioMapping> with at least one <stateway:output> to compute');
+  }
+}
+
 function checkMultiInstance(node, reporter) {
   const id = node.$parent && node.$parent.id;
 
@@ -431,6 +441,10 @@ module.exports = function() {
     checkIoMapping(node, reporter);
     checkTaskHeaders(node, reporter);
     checkTaskDefinition(node, reporter);
+
+    if (node.$instanceOf('bpmn:ScriptTask')) {
+      checkScriptTask(node, reporter);
+    }
 
     const errorBoundaryOnSendTask = node.$instanceOf('bpmn:BoundaryEvent') &&
       node.attachedToRef && node.attachedToRef.$instanceOf('bpmn:SendTask') &&
