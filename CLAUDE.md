@@ -52,7 +52,7 @@ install.sh                        # curl | sh installer (file manifest + optiona
 
 ### Engine facts that are easy to get wrong
 - **Stateway** uses its own namespace `https://stateway.io/schema/bpmn/1.0` (`stateway:taskDefinition`,
-  `taskHeaders`, `ioMapping`, `assignmentDefinition`, `decisionRef`, `eventCorrelation`,
+  `taskHeaders`, `ioMapping`, `assignmentDefinition`, `taskSchedule`, `decisionRef`, `eventCorrelation`,
   `variableFilter`) — not `camunda:`. Expressions `{{…}}`; ioMapping targets are bare names; timers
   literal ISO 8601; retry is the `retryCount` task header (no `retries`); `scriptTask` computes with
   `ioMapping` outputs, plus an optional JavaScript `<script>`; `receiveTask`, `eventBasedGateway` are rejected at

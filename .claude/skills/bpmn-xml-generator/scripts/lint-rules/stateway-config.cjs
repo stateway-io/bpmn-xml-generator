@@ -20,6 +20,8 @@ const DURATION = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(
 // Header timeouts have a fixed length: no years, months or weeks.
 const TIMEOUT = /^P(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?$/;
 const DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?$/;
+// A task's due date needs the time and the time zone.
+const DUE_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
 const CYCLE = /^R(\d*)\/([^/]+)(?:\/([^/]+))?$/;
 const CRON = /^(?:CRON_TZ=(\S+)\s+)?((?:[\dA-Za-z*?,\-/#]+\s+){4}[\dA-Za-z*?,\-/#]+)$/;
 
@@ -92,6 +94,20 @@ function isZeroDuration(body) {
 
 function isBadDate(body) {
   return !DATE.test(body) || Number.isNaN(new Date(body).getTime());
+}
+
+function isBadDueDate(value) {
+  if (value.startsWith('P')) {
+    return isBadDuration(value);
+  }
+
+  if (!DUE_DATE.test(value) || Number.isNaN(new Date(value).getTime())) {
+    return true;
+  }
+
+  // JavaScript reads February 30 as March 2: check the day on its own.
+  const day = value.slice(0, 10);
+  return !new Date(`${day}T00:00:00Z`).toISOString().startsWith(day);
 }
 
 function timerError(name, body) {
@@ -464,6 +480,14 @@ module.exports = function() {
       for (const assignment of extensions(node, 'stateway:AssignmentDefinition')) {
         if (!assignment.assignee && !assignment.candidateUsers && !assignment.candidateGroups) {
           reporter.report(node.id, '<stateway:assignmentDefinition> must set assignee, candidateUsers or candidateGroups (or be omitted)');
+        }
+      }
+
+      for (const { dueDate } of extensions(node, 'stateway:TaskSchedule')) {
+        if (!dueDate) {
+          reporter.report(node.id, '<stateway:taskSchedule> must set dueDate (or be omitted)');
+        } else if (!dueDate.includes('{{') && isBadDueDate(dueDate)) {
+          reporter.report(node.id, `taskSchedule dueDate "${dueDate}": use an ISO 8601 duration such as P2D, or a date-time with a time zone such as 2026-12-31T18:00:00-03:00`);
         }
       }
     }

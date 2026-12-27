@@ -221,6 +221,13 @@
       ]
     },
     {
+      "name": "TaskSchedule",
+      "superClass": ["Element"],
+      "properties": [
+        { "name": "dueDate", "type": "String", "isAttr": true }
+      ]
+    },
+    {
       "name": "InputOutput",
       "superClass": ["Element"],
       "properties": [
@@ -297,6 +304,7 @@
         { "name": "ioMapping", "type": "IoMapping", "isAttr": false },
         { "name": "inputOutput", "type": "InputOutput", "isAttr": false },
         { "name": "assignmentDefinition", "type": "AssignmentDefinition", "isAttr": false },
+        { "name": "taskSchedule", "type": "TaskSchedule", "isAttr": false },
         { "name": "formSchema", "type": "FormSchema", "isAttr": false }
       ]
     },
