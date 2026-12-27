@@ -143,6 +143,11 @@ All extension elements go inside `<extensionElements>`, which is the **first** c
   `candidateGroups` requires the groups in the definition scope's `roles`.
 - The form is a JSON Schema in the **content** of `<stateway:formSchema>` (inside `extensionElements`);
   wrap it in `CDATA`. It must be a valid JSON object or the publish is rejected.
+- Due date: `<stateway:taskSchedule dueDate="P2D"/>` (inside `extensionElements`). `dueDate` is an ISO 8601
+  duration counted from the creation of the task, a date-time **with time and time zone**
+  (`2026-12-31T18:00:00-03:00`), or a `{{ }}` expression that resolves to one of them. When it passes, the
+  `task.overdue` webhook is sent once and nothing else changes: use a boundary timer when the process must
+  react (escalate, cancel).
 
 ### 5.2 serviceTask / sendTask — HTTP
 
@@ -313,7 +318,7 @@ See Example 3.
 | `camunda:decisionRef` | `stateway:decisionRef` |
 | `camunda:in/out variables="all"` | `stateway:ioMapping` inputs/outputs |
 | `camunda:connector` / `implementation="webService"` | `<stateway:taskDefinition type="http"/>` + `taskHeaders` |
-| `camunda:dueDate` | not documented for XML — ask the user |
+| `camunda:dueDate` | `<stateway:taskSchedule dueDate=…/>`; rewrite `${…}` as `{{…}}` and add the time zone to a date without one (ask which) |
 
 ### 5.11 scriptTask — calculations
 ```xml
