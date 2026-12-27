@@ -161,6 +161,11 @@
           "name": "eventName",
           "type": "String",
           "isAttr": true
+        },
+        {
+          "name": "correlationCondition",
+          "type": "String",
+          "isAttr": true
         }
       ]
     },
@@ -333,6 +338,14 @@
         { "name": "taskHeaders", "type": "TaskHeaders", "isAttr": false },
         { "name": "ioMapping", "type": "IoMapping", "isAttr": false },
         { "name": "inputOutput", "type": "InputOutput", "isAttr": false }
+      ]
+    },
+    {
+      "type": "bpmn:ReceiveTask",
+      "properties": [
+        { "name": "ioMapping", "type": "IoMapping", "isAttr": false },
+        { "name": "inputOutput", "type": "InputOutput", "isAttr": false },
+        { "name": "eventCorrelation", "type": "EventCorrelation", "isAttr": false }
       ]
     },
     {

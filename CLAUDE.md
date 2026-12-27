@@ -55,8 +55,9 @@ install.sh                        # curl | sh installer (file manifest + optiona
   `taskHeaders`, `ioMapping`, `assignmentDefinition`, `taskSchedule`, `decisionRef`, `eventCorrelation`,
   `variableFilter`) — not `camunda:`. Expressions `{{…}}`; ioMapping targets are bare names; timers
   literal ISO 8601; retry is the `retryCount` task header (no `retries`); `scriptTask` computes with
-  `ioMapping` outputs, plus an optional JavaScript `<script>`; `receiveTask`, `eventBasedGateway` are rejected at
-  publish (Stateway has no parse-only constructs); multi-instance is supported (not on an embedded
+  `ioMapping` outputs, plus an optional JavaScript `<script>`; a message counts only if fired
+  after the token arrives at the wait (catch event, `receiveTask`, `eventBasedGateway`); there are no
+  parse-only constructs: what Stateway does not execute, it rejects at publish; multi-instance is supported (not on an embedded
   subProcess). `scripts/moddle/stateway.json` is a copy of the engine's descriptor
   (`src/engine/parser/stateway-moddle.json` in the Stateway repo) plus the `DecisionAttributes` type;
   re-copy it when the engine's vocabulary changes — the Stateway repo has a test that fails on drift.

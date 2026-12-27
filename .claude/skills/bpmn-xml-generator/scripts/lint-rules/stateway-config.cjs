@@ -42,7 +42,7 @@ const RETRY_COUNT = /^([1-9]|10)$/;
 const DECISION_VERSION = /^[1-9][0-9]*$/;
 
 // Elements whose ioMapping may only declare outputs.
-const OUTPUTS_ONLY = [ 'bpmn:StartEvent', 'bpmn:Task', 'bpmn:ScriptTask', 'bpmn:BoundaryEvent', 'bpmn:IntermediateCatchEvent' ];
+const OUTPUTS_ONLY = [ 'bpmn:StartEvent', 'bpmn:Task', 'bpmn:ScriptTask', 'bpmn:ReceiveTask', 'bpmn:BoundaryEvent', 'bpmn:IntermediateCatchEvent' ];
 
 /** `{ 'bpmn:ServiceTask': { elements: Set<'TaskDefinition'…>, attrs: Set<'decisionRef'…> } }` */
 const PLACEMENT = {};
@@ -396,6 +396,11 @@ function checkMultiInstance(node, reporter) {
     reporter.report(id, 'multi-instance behavior, complexBehaviorDefinition and behavior events are not supported');
   }
 
+  if (node.$parent && node.$parent.$type === 'bpmn:ReceiveTask' &&
+      !extensions(node.$parent, 'stateway:EventCorrelation').some(correlation => correlation.correlationCondition)) {
+    reporter.report(id, 'multi-instance receiveTask without correlationCondition: each message completes the waiting instance with the lowest index, whatever its content (publish warning MI_RECEIVE_UNCORRELATED)');
+  }
+
   if (!node.loopCardinality && !node.loopDataInputRef) {
     reporter.report(id, 'multi-instance needs <loopCardinality> or <loopDataInputRef>');
   }
@@ -435,6 +440,79 @@ function checkMultiInstance(node, reporter) {
   }
 }
 
+/** `message "x"` or `signal "x"`: what a catch event or receiveTask waits for (`undefined` for a timer). */
+function awaitedName(node) {
+  const correlation = extensions(node, 'stateway:EventCorrelation').find(({ eventName }) => eventName);
+
+  if (correlation) {
+    return `message "${correlation.eventName}"`;
+  }
+
+  for (const definition of [ node, ...(node.eventDefinitions || []) ]) {
+    const ref = definition.messageRef || definition.signalRef;
+
+    if (ref) {
+      return `${definition.messageRef ? 'message' : 'signal'} "${ref.name || ref.id}"`;
+    }
+  }
+}
+
+function checkCorrelationCondition(node, reporter) {
+  for (const { correlationCondition } of extensions(node, 'stateway:EventCorrelation')) {
+    if (correlationCondition !== undefined && !node.$instanceOf('bpmn:ReceiveTask')) {
+      reporter.report(node.id, `correlationCondition is only accepted on a receiveTask, not on a ${shortType(node)}`);
+    }
+  }
+}
+
+function checkReceiveTask(node, reporter) {
+  if (node.instantiate) {
+    reporter.report(node.id, 'a receiveTask with instantiate="true" is rejected: start the instance with POST /v1/instances');
+  }
+
+  if (!awaitedName(node)) {
+    reporter.report(node.id, 'receiveTask needs a message name: messageRef or <stateway:eventCorrelation eventName="...">');
+  }
+}
+
+function checkEventBasedGateway(node, reporter) {
+  if (node.instantiate || node.eventGatewayType === 'Parallel') {
+    reporter.report(node.id, 'an eventBasedGateway with instantiate="true" or eventGatewayType="Parallel" is rejected');
+  }
+
+  const targets = (node.outgoing || []).map(flow => flow.targetRef).filter(Boolean);
+  const isReceive = target => target.$instanceOf('bpmn:ReceiveTask');
+  const siblings = (node.$parent && node.$parent.flowElements) || [];
+  const names = new Set();
+
+  for (const target of targets) {
+    if (!isReceive(target) && !target.$instanceOf('bpmn:IntermediateCatchEvent')) {
+      reporter.report(node.id, `an eventBasedGateway can only lead to an intermediateCatchEvent or a receiveTask, not to "${target.id}" (${shortType(target)})`);
+      continue;
+    }
+
+    if ((target.incoming || []).length > 1) {
+      reporter.report(target.id, `"${target.id}" follows an eventBasedGateway, so it cannot have other incoming flows`);
+    }
+
+    if (isReceive(target) && (target.loopCharacteristics || siblings.some(element => element.attachedToRef === target))) {
+      reporter.report(target.id, 'a receiveTask after an eventBasedGateway cannot be multi-instance or have boundary events; add the event as another path of the gateway');
+    }
+
+    const name = awaitedName(target);
+
+    if (name && names.has(name)) {
+      reporter.report(node.id, `the eventBasedGateway waits for the ${name} on more than one path`);
+    }
+
+    names.add(name);
+  }
+
+  if (targets.some(isReceive) && targets.some(target => !isReceive(target) && (awaitedName(target) || '').startsWith('message'))) {
+    reporter.report(node.id, 'an eventBasedGateway cannot lead both to a receiveTask and to a message intermediateCatchEvent; use only one of them for messages');
+  }
+}
+
 module.exports = function() {
 
   function check(node, reporter) {
@@ -463,6 +541,15 @@ module.exports = function() {
     checkIoMapping(node, reporter);
     checkTaskHeaders(node, reporter);
     checkTaskDefinition(node, reporter);
+    checkCorrelationCondition(node, reporter);
+
+    if (node.$instanceOf('bpmn:ReceiveTask')) {
+      checkReceiveTask(node, reporter);
+    }
+
+    if (node.$instanceOf('bpmn:EventBasedGateway')) {
+      checkEventBasedGateway(node, reporter);
+    }
 
     if (node.$instanceOf('bpmn:ScriptTask')) {
       checkScriptTask(node, reporter);
