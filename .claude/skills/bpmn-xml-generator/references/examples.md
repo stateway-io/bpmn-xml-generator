@@ -196,8 +196,7 @@ token from the welcome branch would wait forever at the parallel join (see ERR-0
 
 **Use case:** order placed → stock reserved → wait for the payment message **or** a 24 h timeout.
 
-> Not every engine executes `eventBasedGateway` (Stateway rejects it at publish).
-> Check the profile's support matrix; `profiles/stateway.md` shows the alternative.
+> Not every engine executes `eventBasedGateway`: check the profile's support matrix.
 
 ```xml profile=core
 <?xml version="1.0" encoding="UTF-8"?>

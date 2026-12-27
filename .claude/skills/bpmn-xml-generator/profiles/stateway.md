@@ -97,7 +97,7 @@ execute, it rejects at publish (`POST /v1/definitions` answers 400).
 | boundaryEvent conditional, compensation, cancel | unsupported | |
 | task, userTask, serviceTask, sendTask, businessRuleTask | supported | See §5 |
 | scriptTask | supported | One expression per `ioMapping` output, with an optional JavaScript `<script>` whose result they read (§5.11) |
-| receiveTask | unsupported | Wait for the message with an `intermediateCatchEvent` correlated by name (`stateway:eventCorrelation` or a `messageRef`) |
+| receiveTask | supported | Waits for a message like a catch event, and also takes boundary events and multi-instance (§5.5). `instantiate="true"` is rejected |
 | manualTask | unsupported | Use `task` or `userTask` |
 | subProcess (embedded), callActivity | supported | `calledElement` must be published in the tenant |
 | event sub-process | unsupported | Use boundary events on an embedded sub-process |
@@ -105,7 +105,7 @@ execute, it rejects at publish (`POST /v1/definitions` answers 400).
 | multi-instance (`multiInstanceLoopCharacteristics`) | supported | On every activity except an embedded `subProcess`; see §5.8 |
 | standard loop (`standardLoopCharacteristics`) | unsupported | Loop with an exclusive gateway back-edge |
 | exclusiveGateway, inclusiveGateway, parallelGateway | supported | `default` supported; no conditions on flows leaving a parallelGateway |
-| eventBasedGateway | unsupported | Attach interrupting boundary events (message, signal, timer) to a waiting activity, each leading to its own path (Example 2) |
+| eventBasedGateway | supported | The first event decides the path; rules in §5.7, Example 2. `instantiate="true"` and `eventGatewayType="Parallel"` are rejected |
 | complexGateway | unsupported | |
 | compensation (`isForCompensation`, compensate events) | unsupported | Model explicit undo steps |
 | dataObject, dataObjectReference, dataStoreReference | supported | Typed data and data stores: §5.9 |
@@ -244,6 +244,32 @@ the default) decides what a child failure does to the parent.
   (`<signal>` + `signalEventDefinition`) are broadcast tenant-wide.
 - Catch events read the payload with `ioMapping` outputs (`source="{{approved}}"`).
 - Throw/end events choose the payload with `<stateway:variableFilter variables="a,b"/>`.
+- **The wait starts when the token arrives.** An event fired before that does not complete the catch event,
+  receiveTask or eventBasedGateway, and each pass of a loop waits for a new event. When another element of
+  the process fires the event (a `responseEvent`, a throw event), make the wait its next step, or start
+  the wait on a parallel branch before sending the request; otherwise the publish warns
+  (`EVENT_MAY_BE_MISSED`). For one request with one answer, prefer an async serviceTask.
+
+A `receiveTask` waits for the message in its `messageRef` attribute or in `stateway:eventCorrelation`:
+```xml
+<receiveTask id="receive_score" name="Receive Score">
+  <extensionElements>
+    <stateway:eventCorrelation eventName="score_ready"
+                               correlationCondition="{{event.bureau == bureau}}"/>
+    <stateway:ioMapping>
+      <stateway:output source="{{score}}" target="score"/>
+    </stateway:ioMapping>
+  </extensionElements>
+  <incoming>flow_start_to_receive_score</incoming>
+  <outgoing>flow_receive_score_to_end</outgoing>
+</receiveTask>
+```
+- Use it instead of a catch event when the wait needs a boundary event or multi-instance.
+- `ioMapping` outputs only, and no data inputs: it does no work that could receive inputs.
+- `correlationCondition` (optional, only on a receiveTask) picks the message by content: the payload is
+  `event`, the other names are the variables the task sees.
+- Multi-instance: each message completes **one** instance, the one whose condition holds. Without a
+  condition it is the waiting instance with the lowest index (publish warning `MI_RECEIVE_UNCORRELATED`).
 
 ### 5.6 Timers
 Native `timerEventDefinition` with `timeDate`, `timeDuration` or `timeCycle`, literal values only (no
@@ -262,7 +288,7 @@ repeat forever; interrupting boundaries never re-arm. For a fixed day of the mon
 cron (`R/P1M` drifts from the 31st to the 28th after February).
 
 ### 5.7 Gateways and conditions
-A sequence flow leaving a `parallelGateway` cannot have a condition.
+A sequence flow leaving a `parallelGateway` or an `eventBasedGateway` cannot have a condition.
 ```xml
 <sequenceFlow id="flow_gw_level_to_review_expense" name="Needs approval"
               sourceRef="gw_level" targetRef="review_expense">
@@ -270,12 +296,21 @@ A sequence flow leaving a `parallelGateway` cannot have a condition.
 </sequenceFlow>
 ```
 
+An `eventBasedGateway` waits for all its events at once and follows the first one; the others are
+withdrawn, with their timers. The engine rejects the definition unless:
+- it has at least two outgoing flows, each to an `intermediateCatchEvent` (message, signal or timer) or a
+  `receiveTask` that has no other incoming flow;
+- no two paths wait for the same message or the same signal;
+- messages are received either by catch events or by receive tasks, never both after the same gateway;
+- a `receiveTask` after it has no boundary events and is not multi-instance.
+
 ### 5.8 Multi-instance
 Native `<multiInstanceLoopCharacteristics>` inside an activity runs it once per item of a list, or N
 times (approvals by several people with a quorum, one call per item, a batch). Constraints — the engine
 rejects the definition otherwise:
 
-- Allowed on `task`, `userTask`, `serviceTask`, `sendTask`, `businessRuleTask` and `callActivity`.
+- Allowed on `task`, `userTask`, `serviceTask`, `sendTask`, `receiveTask`, `businessRuleTask` and
+  `callActivity`.
   **Never on an embedded `subProcess`**; use a `callActivity`. Never `<standardLoopCharacteristics>`,
   `behavior` or `complexBehaviorDefinition`.
 - Declare `<loopCardinality>` (an expression resolving to an integer ≥ 0) **or** `<loopDataInputRef>`
@@ -293,7 +328,8 @@ rejects the definition otherwise:
   readable anywhere — `assignee`, task headers, input mapping. What an instance writes stays in the
   instance; only `outputDataItem` reaches the process, as the list in `loopDataOutputRef`.
 - Publish warnings to avoid: an async multi-instance `serviceTask` without `callbackCorrelation`
-  (`MI_CALLBACK_UNCORRELATED`); a multi-instance `sendTask` with outputs (`MI_LATE_OUTPUT_ISOLATED`) or
+  (`MI_CALLBACK_UNCORRELATED`); a multi-instance `receiveTask` without `correlationCondition`
+  (`MI_RECEIVE_UNCORRELATED`); a multi-instance `sendTask` with outputs (`MI_LATE_OUTPUT_ISOLATED`) or
   an `outputDataItem` (`OUTPUT_ITEM_ALWAYS_NULL`); a `task` whose `outputDataItem` no output writes.
 
 See Example 3.
@@ -372,7 +408,8 @@ Ask together with the core checklist:
   task UI may see (inputs); which fields it writes back (outputs).
 - For each **business rule task**: published decision key (and version, if pinned); input/output fields.
 - For each **script task**: each result variable and its formula; what to use when an input is missing.
-- For each **message wait**: event name the client will post, and payload fields to keep.
+- For each **message wait**: event name the client will post, payload fields to keep, whether it can
+  arrive before the process gets there, and whether there is a deadline.
 - For each **repeated activity**: the list to iterate (or the count), parallel or sequential, what each
   instance contributes, and whether it may finish early (completion condition).
 
@@ -405,13 +442,15 @@ Stateway runs files without a diagram, but modelers need one — run `scripts/la
 | `task header "x" has no effect on a businessRuleTask` | Remove it |
 | `on a sendTask, task header "callbackEvent" is the former name of "responseEvent"` | Rename the header |
 | `ioMapping target "x.y" must be a bare variable name` | Write `target="y"` |
-| `a startEvent ioMapping may only declare outputs` | Remove `stateway:input` (also on task, scriptTask, boundary and catch events) |
+| `a startEvent ioMapping may only declare outputs` | Remove `stateway:input` (also on task, scriptTask, receiveTask, boundary and catch events) |
 | `<script> requires scriptFormat="javascript"` | Add the attribute; rewrite a script in another language in JavaScript (§5.11) |
 | `scriptFormat without a <script> body` | Write the script, or remove the attribute |
 | `scriptTask needs <stateway:ioMapping>` | Add one `<stateway:output>` per result (§5.11) |
 | `<timeDuration> … is not a valid Stateway timer` | Use the grammar of §5.6 |
 | `retries … is rejected: declare the "retryCount" task header` | Replace `retries="N"` with `retryCount="N-1"` (no header when N is 1) |
 | `an error boundary on a sendTask is rejected` | Use a serviceTask to catch failures |
+| `receiveTask …`, `correlationCondition …` | See §5.5 |
+| `… eventBasedGateway …` | See §5.7 |
 | `multi-instance …` | See §5.8 |
 | `<X> is not supported by the Stateway engine` | Use the alternative from §4 |
 | `<conditionExpression> … must be {{ … }}` | Rewrite `${…}`, `#{…}` or `=…` expressions |
@@ -562,12 +601,11 @@ Stateway runs files without a diagram, but modelers need one — run `scripts/la
 </definitions>
 ```
 
-### Example 2 — Wait for a payment with a deadline (no eventBasedGateway)
+### Example 2 — Wait for a payment with a deadline (eventBasedGateway)
 
-Stateway rejects `eventBasedGateway`. The equivalent behavior: make the wait an activity — here an
-embedded sub-process around the message catch — and attach an **interrupting timer boundary** to it;
-each boundary leads to its own path. The HTTP reservation runs in `async` mode, resumes on the
-`stock_reserved` callback event and gives up after `callbackTimeout`.
+The gateway waits for the payment message and for a 24-hour timer; the first one decides the path. The
+HTTP reservation runs in `async` mode, resumes on the `stock_reserved` callback event and gives up after
+`callbackTimeout`.
 
 ```xml profile=stateway
 <?xml version="1.0" encoding="UTF-8"?>
@@ -606,43 +644,33 @@ each boundary leads to its own path. The HTTP reservation runs in `async` mode, 
         </stateway:ioMapping>
       </extensionElements>
       <incoming>flow_start_to_reserve_stock</incoming>
-      <outgoing>flow_reserve_stock_to_await_payment</outgoing>
+      <outgoing>flow_reserve_stock_to_gw_payment</outgoing>
     </serviceTask>
 
-    <subProcess id="await_payment" name="Await Payment">
-      <incoming>flow_reserve_stock_to_await_payment</incoming>
-      <outgoing>flow_await_payment_to_ship_order</outgoing>
+    <eventBasedGateway id="gw_payment" name="Payment or Timeout?">
+      <incoming>flow_reserve_stock_to_gw_payment</incoming>
+      <outgoing>flow_gw_payment_to_catch_payment</outgoing>
+      <outgoing>flow_gw_payment_to_catch_timeout</outgoing>
+    </eventBasedGateway>
 
-      <startEvent id="await_payment_start" name="Waiting Started">
-        <outgoing>flow_await_payment_start_to_catch_payment</outgoing>
-      </startEvent>
+    <intermediateCatchEvent id="catch_payment" name="Payment Confirmed">
+      <extensionElements>
+        <stateway:ioMapping>
+          <stateway:output source="{{paymentId}}" target="paymentId"/>
+        </stateway:ioMapping>
+      </extensionElements>
+      <incoming>flow_gw_payment_to_catch_payment</incoming>
+      <outgoing>flow_catch_payment_to_ship_order</outgoing>
+      <messageEventDefinition id="MsgDef_payment_confirmed" messageRef="msg_payment_confirmed"/>
+    </intermediateCatchEvent>
 
-      <intermediateCatchEvent id="catch_payment" name="Payment Confirmed">
-        <extensionElements>
-          <stateway:ioMapping>
-            <stateway:output source="{{paymentId}}" target="paymentId"/>
-          </stateway:ioMapping>
-        </extensionElements>
-        <incoming>flow_await_payment_start_to_catch_payment</incoming>
-        <outgoing>flow_catch_payment_to_await_payment_end</outgoing>
-        <messageEventDefinition id="MsgDef_payment_confirmed" messageRef="msg_payment_confirmed"/>
-      </intermediateCatchEvent>
-
-      <endEvent id="await_payment_end" name="Payment Received">
-        <incoming>flow_catch_payment_to_await_payment_end</incoming>
-      </endEvent>
-
-      <sequenceFlow id="flow_await_payment_start_to_catch_payment" sourceRef="await_payment_start" targetRef="catch_payment"/>
-      <sequenceFlow id="flow_catch_payment_to_await_payment_end" sourceRef="catch_payment" targetRef="await_payment_end"/>
-    </subProcess>
-
-    <boundaryEvent id="timeout_boundary_await_payment" name="24h Elapsed"
-                   attachedToRef="await_payment" cancelActivity="true">
-      <outgoing>flow_timeout_boundary_await_payment_to_cancel_order</outgoing>
+    <intermediateCatchEvent id="catch_timeout" name="24h Elapsed">
+      <incoming>flow_gw_payment_to_catch_timeout</incoming>
+      <outgoing>flow_catch_timeout_to_cancel_order</outgoing>
       <timerEventDefinition id="TimerDef_payment_deadline">
         <timeDuration xsi:type="tFormalExpression">PT24H</timeDuration>
       </timerEventDefinition>
-    </boundaryEvent>
+    </intermediateCatchEvent>
 
     <serviceTask id="ship_order" name="Ship Order">
       <extensionElements>
@@ -656,7 +684,7 @@ each boundary leads to its own path. The HTTP reservation runs in `async` mode, 
           <stateway:output source="{{trackingCode}}" target="trackingCode"/>
         </stateway:ioMapping>
       </extensionElements>
-      <incoming>flow_await_payment_to_ship_order</incoming>
+      <incoming>flow_catch_payment_to_ship_order</incoming>
       <outgoing>flow_ship_order_to_end_shipped</outgoing>
     </serviceTask>
 
@@ -668,7 +696,7 @@ each boundary leads to its own path. The HTTP reservation runs in `async` mode, 
           <stateway:taskHeader key="method" value="DELETE"/>
         </stateway:taskHeaders>
       </extensionElements>
-      <incoming>flow_timeout_boundary_await_payment_to_cancel_order</incoming>
+      <incoming>flow_catch_timeout_to_cancel_order</incoming>
       <outgoing>flow_cancel_order_to_end_cancelled</outgoing>
     </serviceTask>
 
@@ -681,9 +709,11 @@ each boundary leads to its own path. The HTTP reservation runs in `async` mode, 
     </endEvent>
 
     <sequenceFlow id="flow_start_to_reserve_stock" sourceRef="start" targetRef="reserve_stock"/>
-    <sequenceFlow id="flow_reserve_stock_to_await_payment" sourceRef="reserve_stock" targetRef="await_payment"/>
-    <sequenceFlow id="flow_await_payment_to_ship_order" sourceRef="await_payment" targetRef="ship_order"/>
-    <sequenceFlow id="flow_timeout_boundary_await_payment_to_cancel_order" sourceRef="timeout_boundary_await_payment" targetRef="cancel_order"/>
+    <sequenceFlow id="flow_reserve_stock_to_gw_payment" sourceRef="reserve_stock" targetRef="gw_payment"/>
+    <sequenceFlow id="flow_gw_payment_to_catch_payment" sourceRef="gw_payment" targetRef="catch_payment"/>
+    <sequenceFlow id="flow_gw_payment_to_catch_timeout" sourceRef="gw_payment" targetRef="catch_timeout"/>
+    <sequenceFlow id="flow_catch_payment_to_ship_order" sourceRef="catch_payment" targetRef="ship_order"/>
+    <sequenceFlow id="flow_catch_timeout_to_cancel_order" sourceRef="catch_timeout" targetRef="cancel_order"/>
     <sequenceFlow id="flow_ship_order_to_end_shipped" sourceRef="ship_order" targetRef="end_shipped"/>
     <sequenceFlow id="flow_cancel_order_to_end_cancelled" sourceRef="cancel_order" targetRef="end_cancelled"/>
 
