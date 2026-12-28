@@ -14,6 +14,7 @@ through a REST API. Sources checked (2026-11):
 - Decision Models — https://docs.stateway.io/docs/guides/decision-models
 - Events and Signals — https://docs.stateway.io/docs/guides/events-and-signals
 - Timers — https://docs.stateway.io/docs/guides/timers
+- Business Calendars — https://docs.stateway.io/docs/guides/business-calendars
 - Multi-Instance Activities — https://docs.stateway.io/docs/guides/multi-instance
 - Inline Types — https://docs.stateway.io/docs/types-and-validation/inline-types
 - Data Stores — https://docs.stateway.io/docs/types-and-validation/data-stores
@@ -147,7 +148,7 @@ All extension elements go inside `<extensionElements>`, which is the **first** c
   duration counted from the creation of the task, a date-time **with time and time zone**
   (`2026-12-31T18:00:00-03:00`), or a `{{ }}` expression that resolves to one of them. When it passes, the
   `task.overdue` webhook is sent once and nothing else changes: use a boundary timer when the process must
-  react (escalate, cancel).
+  react (escalate, cancel). To count business time, add `businessCalendar="<key>"` (§5.6).
 
 ### 5.2 serviceTask / sendTask — HTTP
 
@@ -286,6 +287,20 @@ variable expressions):
 A non-interrupting boundary cycle re-arms until its repetitions or its end run out; cron and `R/…`
 repeat forever; interrupting boundaries never re-arm. For a fixed day of the month use a start date or
 cron (`R/P1M` drifts from the 31st to the 28th after February).
+
+**Business time.** When the deadline skips nights, weekends or holidays ("in 2 business days", "4 working
+hours"), use a business calendar instead of converting it to elapsed time:
+```xml
+<extensionElements>
+  <stateway:businessCalendar key="office-sp"/>
+</extensionElements>
+```
+- On a timer event (start, intermediate catch, boundary) with a `timeDuration`; never with `timeDate`, `timeCycle`
+  or another event definition.
+- The duration is whole days (`P2D` = end of the 2nd business day) **or** hours, minutes and seconds (`PT4H` = 4 open
+  hours). No `P1DT4H`, weeks, months, years or zero.
+- `key` is literal. The calendar must already exist in the tenant (`POST /v1/calendars`) or the publish is rejected:
+  ask for the key, and say in the delivery that the calendar must be created first.
 
 ### 5.7 Gateways and conditions
 A sequence flow leaving a `parallelGateway` or an `eventBasedGateway` cannot have a condition.
@@ -447,6 +462,7 @@ Stateway runs files without a diagram, but modelers need one — run `scripts/la
 | `scriptFormat without a <script> body` | Write the script, or remove the attribute |
 | `scriptTask needs <stateway:ioMapping>` | Add one `<stateway:output>` per result (§5.11) |
 | `<timeDuration> … is not a valid Stateway timer` | Use the grammar of §5.6 |
+| `… cannot use a business calendar`, `<stateway:businessCalendar> …` | See "Business time" in §5.6 |
 | `retries … is rejected: declare the "retryCount" task header` | Replace `retries="N"` with `retryCount="N-1"` (no header when N is 1) |
 | `an error boundary on a sendTask is rejected` | Use a serviceTask to catch failures |
 | `receiveTask …`, `correlationCondition …` | See §5.5 |
