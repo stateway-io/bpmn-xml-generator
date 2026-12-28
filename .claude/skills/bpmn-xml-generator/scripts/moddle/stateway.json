@@ -229,7 +229,15 @@
       "name": "TaskSchedule",
       "superClass": ["Element"],
       "properties": [
-        { "name": "dueDate", "type": "String", "isAttr": true }
+        { "name": "dueDate", "type": "String", "isAttr": true },
+        { "name": "businessCalendar", "type": "String", "isAttr": true }
+      ]
+    },
+    {
+      "name": "BusinessCalendar",
+      "superClass": ["Element"],
+      "properties": [
+        { "name": "key", "type": "String", "isAttr": true }
       ]
     },
     {
@@ -263,7 +271,8 @@
       "type": "bpmn:StartEvent",
       "properties": [
         { "name": "ioMapping", "type": "IoMapping", "isAttr": false },
-        { "name": "inputOutput", "type": "InputOutput", "isAttr": false }
+        { "name": "inputOutput", "type": "InputOutput", "isAttr": false },
+        { "name": "businessCalendar", "type": "BusinessCalendar", "isAttr": false }
       ]
     },
     {
@@ -285,6 +294,7 @@
       "properties": [
         { "name": "ioMapping", "type": "IoMapping", "isAttr": false },
         { "name": "inputOutput", "type": "InputOutput", "isAttr": false },
+        { "name": "businessCalendar", "type": "BusinessCalendar", "isAttr": false },
         { "name": "eventCorrelation", "type": "EventCorrelation", "isAttr": false }
       ]
     },
@@ -293,6 +303,7 @@
       "properties": [
         { "name": "ioMapping", "type": "IoMapping", "isAttr": false },
         { "name": "inputOutput", "type": "InputOutput", "isAttr": false },
+        { "name": "businessCalendar", "type": "BusinessCalendar", "isAttr": false },
         { "name": "eventCorrelation", "type": "EventCorrelation", "isAttr": false }
       ]
     },

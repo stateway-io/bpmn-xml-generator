@@ -22,6 +22,8 @@ const TIMEOUT = /^P(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?$/;
 const DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?$/;
 // A task's due date needs the time and the time zone.
 const DUE_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+// With a business calendar: whole days, or hours, minutes and seconds.
+const BUSINESS_DURATION = /^P(?:\d+D|T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+S)?)$/;
 const CYCLE = /^R(\d*)\/([^/]+)(?:\/([^/]+))?$/;
 const CRON = /^(?:CRON_TZ=(\S+)\s+)?((?:[\dA-Za-z*?,\-/#]+\s+){4}[\dA-Za-z*?,\-/#]+)$/;
 
@@ -90,6 +92,10 @@ function isBadDuration(body) {
 
 function isZeroDuration(body) {
   return DURATION.exec(body).slice(1).every(n => Number(n || 0) === 0);
+}
+
+function isBadBusinessDuration(body) {
+  return !BUSINESS_DURATION.test(body) || isZeroDuration(body);
 }
 
 function isBadDate(body) {
@@ -194,6 +200,38 @@ function checkTimer(node, reporter) {
 
     if (error) {
       reporter.report(owner, `<${name}> "${body}" is not a valid Stateway timer: ${error} (variable expressions are not supported)`);
+    }
+  }
+}
+
+const BUSINESS_HINT = 'use whole days (P2D), or hours, minutes and seconds (PT4H30M), longer than zero';
+
+function checkCalendarKey(node, key, reporter) {
+  if (/\{\{|^\s*=/.test(key)) {
+    reporter.report(node.id, `business calendar "${key}": write the key of the calendar itself, not an expression`);
+  }
+}
+
+function checkBusinessCalendar(node, reporter) {
+  for (const { key } of extensions(node, 'stateway:BusinessCalendar')) {
+    if (!key) {
+      reporter.report(node.id, '<stateway:businessCalendar> must set key');
+      continue;
+    }
+
+    checkCalendarKey(node, key, reporter);
+
+    const timer = (node.eventDefinitions || []).find(definition => definition.$instanceOf('bpmn:TimerEventDefinition'));
+
+    if (!timer || !timer.timeDuration) {
+      reporter.report(node.id, '<stateway:businessCalendar> only applies to a timer event with a timeDuration');
+      continue;
+    }
+
+    const body = (timer.timeDuration.body || '').trim();
+
+    if (isBadBusinessDuration(body)) {
+      reporter.report(node.id, `<timeDuration> "${body}" cannot use a business calendar: ${BUSINESS_HINT}`);
     }
   }
 }
@@ -542,6 +580,7 @@ module.exports = function() {
     checkTaskHeaders(node, reporter);
     checkTaskDefinition(node, reporter);
     checkCorrelationCondition(node, reporter);
+    checkBusinessCalendar(node, reporter);
 
     if (node.$instanceOf('bpmn:ReceiveTask')) {
       checkReceiveTask(node, reporter);
@@ -570,11 +609,17 @@ module.exports = function() {
         }
       }
 
-      for (const { dueDate } of extensions(node, 'stateway:TaskSchedule')) {
+      for (const { dueDate, businessCalendar } of extensions(node, 'stateway:TaskSchedule')) {
         if (!dueDate) {
           reporter.report(node.id, '<stateway:taskSchedule> must set dueDate (or be omitted)');
         } else if (!dueDate.includes('{{') && isBadDueDate(dueDate)) {
           reporter.report(node.id, `taskSchedule dueDate "${dueDate}": use an ISO 8601 duration such as P2D, or a date-time with a time zone such as 2026-12-31T18:00:00-03:00`);
+        } else if (businessCalendar && !dueDate.includes('{{') && isBadBusinessDuration(dueDate)) {
+          reporter.report(node.id, `taskSchedule dueDate "${dueDate}" cannot use a business calendar: ${BUSINESS_HINT}`);
+        }
+
+        if (businessCalendar) {
+          checkCalendarKey(node, businessCalendar, reporter);
         }
       }
     }
